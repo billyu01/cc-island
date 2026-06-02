@@ -4,18 +4,39 @@ import os.log
 
 private let logger = Logger(subsystem: "com.dynamicisland.app", category: "panel")
 
-/// Floating panel that displays a dynamic island for a Claude window
+// File logger for debugging
+private func logToFile(_ message: String) {
+    let logPath = "/tmp/dynamic_island_debug.log"
+    let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+    let line = "[\(timestamp)] \(message)\n"
+    if let data = line.data(using: .utf8) {
+        if let fileHandle = FileHandle(forWritingAtPath: logPath) {
+            fileHandle.seekToEndOfFile()
+            fileHandle.write(data)
+            try? fileHandle.close()
+        } else {
+            FileManager.default.createFile(atPath: logPath, contents: data)
+        }
+    }
+}
+
+/// Floating panel that displays a dynamic island for multiple Claude windows
 class DynamicIslandPanel: NSPanel {
-    private let claudeWindow: ClaudeWindow
-    private var hostingView: NSHostingView<DynamicIslandView>?
-    private var currentState: IslandState = IslandState(status: .idle)
+    private var claudeWindows: [ClaudeWindow] = []
+    private var windowStates: [ClaudeWindow: IslandState] = [:]
+    private var hostingView: NSHostingView<DynamicIslandRootView>?
+    private var isExpanded = false
 
     // Size constants
-    private let compactSize = NSSize(width: 28, height: 28)
-    private let expandedSize = NSSize(width: 140, height: 44)
+    private let compactSize = NSSize(width: 50, height: 26)
+    private let expandedSize = NSSize(width: 180, height: 200)  // Will adjust based on window count
 
-    init(claudeWindow: ClaudeWindow) {
-        self.claudeWindow = claudeWindow
+    // Save the top position to keep it fixed during expand/collapse
+    private var savedTopY: CGFloat?
+    private var eventMonitor: Any?
+
+    init(claudeWindows: [ClaudeWindow]) {
+        self.claudeWindows = claudeWindows
 
         super.init(
             contentRect: NSRect(origin: .zero, size: compactSize),
@@ -24,94 +45,139 @@ class DynamicIslandPanel: NSPanel {
             defer: false
         )
 
-        self.level = .floating
-        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        self.level = .screenSaver
+        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .fullScreenPrimary]
         self.isOpaque = false
         self.backgroundColor = .clear
-        self.hasShadow = true
+        self.hasShadow = false
         self.ignoresMouseEvents = false
         self.hidesOnDeactivate = false
 
         setupView()
+        setupEventMonitor()
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func setupEventMonitor() {
+        // Monitor global mouse events to detect clicks outside the island
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self = self, self.isExpanded else { return }
+
+            // Get click location in screen coordinates
+            let clickLocation = event.locationInWindow
+
+            // Check if click is outside the island frame
+            if !self.frame.contains(clickLocation) {
+                self.collapse()
+            }
+        }
+    }
+
+    private func collapse() {
+        guard isExpanded else { return }
+        isExpanded = false
+        animateSizeChange()
+        updateView()
     }
 
     private func setupView() {
-        let view = DynamicIslandView(state: currentState)
+        let view = DynamicIslandRootView(
+            windows: claudeWindows,
+            states: windowStates,
+            isExpanded: isExpanded,
+            onToggle: { [weak self] in self?.toggleExpanded() },
+            onSelectWindow: { [weak self] window in self?.focusWindow(window) }
+        )
         hostingView = NSHostingView(rootView: view)
         contentView = hostingView
     }
 
     func show() {
+        logToFile("show() called")
         makeKeyAndOrderFront(nil)
-        updatePosition()  // Position at screen top center
-    }
-
-    func updatePosition(near terminalFrame: CGRect) {
-        // Ignore terminal frame - always position at screen top center
         updatePosition()
     }
 
-    /// Position the island at the top center of the screen (like iPhone Dynamic Island)
-    private func updatePosition() {
-        guard let screen = NSScreen.main else { return }
-        let screenFrame = screen.frame
-
-        // Position at top center of screen, below the camera notch area
-        let islandWidth = frame.width
-        let x = (screenFrame.width - islandWidth) / 2  // Center horizontally
-
-        // Place near the top of the screen (with small offset from menu bar)
-        // On MacBooks with notch, this will be in the notch area
-        // On displays without notch, it will be just below the menu bar
-        let topOffset: CGFloat = 8
-        let y = screenFrame.height - frame.height - topOffset
-
-        setFrameOrigin(NSPoint(x: x, y: y))
-    }
-
-    /// Push a new state in from the manager.
-    func apply(state: IslandState) {
-        guard state.status != currentState.status ||
-              state.sessionInfo?.tokensUsed != currentState.sessionInfo?.tokensUsed ||
-              state.sessionInfo?.round != currentState.sessionInfo?.round else { return }
-
-        let previousStatus = currentState.status
-        currentState = state
-
-        // Animate size change if status changed
-        if previousStatus != state.status {
-            animateSizeChange(toExpanded: state.status != .idle)
-        }
-
+    func update(windows: [ClaudeWindow], states: [ClaudeWindow: IslandState]) {
+        self.claudeWindows = windows
+        self.windowStates = states
         updateView()
     }
 
-    private func animateSizeChange(toExpanded: Bool) {
-        let targetSize = toExpanded ? expandedSize : compactSize
-        guard let screen = NSScreen.main else { return }
-        let screenFrame = screen.frame
+    private func toggleExpanded() {
+        isExpanded.toggle()
+        animateSizeChange()
+        updateView()
+    }
 
-        // Keep centered horizontally at top of screen
-        let x = (screenFrame.width - targetSize.width) / 2
-        let topOffset: CGFloat = 8
-        let y = screenFrame.height - targetSize.height - topOffset
-
-        let newFrame = NSRect(origin: NSPoint(x: x, y: y), size: targetSize)
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            self.animator().setFrame(newFrame, display: true)
+    private func updatePosition() {
+        // Try to load saved position first
+        if let savedPosition = loadSavedPosition() {
+            setFrameOrigin(savedPosition)
+            savedTopY = savedPosition.y + frame.height
+            return
         }
+
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+        guard let targetScreen = screen else { return }
+        let screenFrame = targetScreen.frame
+        let safeArea = targetScreen.safeAreaInsets
+
+        let islandWidth = frame.width
+        let islandHeight = frame.height
+
+        let x: CGFloat
+        let y: CGFloat
+        if safeArea.top > 0 {
+            let notchLeftEdge = screenFrame.origin.x + (screenFrame.size.width / 2) - 100
+            x = notchLeftEdge - islandWidth - 20
+            y = screenFrame.origin.y + screenFrame.size.height - islandHeight - 2
+        } else {
+            x = screenFrame.origin.x + (screenFrame.size.width - islandWidth) / 2
+            y = screenFrame.origin.y + screenFrame.size.height - islandHeight - 6
+        }
+
+        setFrameOrigin(NSPoint(x: x, y: y))
+        savedTopY = y + islandHeight
+    }
+
+    private func animateSizeChange() {
+        let itemCount = claudeWindows.count
+        // Header: ~32pt, each item: ~36pt (padding + content), list padding: ~8pt
+        let expandedHeight = CGFloat(itemCount * 36 + 40)
+        let targetSize = isExpanded ? NSSize(width: 170, height: expandedHeight) : compactSize
+
+        // Save top position on first expand
+        if savedTopY == nil {
+            savedTopY = frame.origin.y + frame.height
+        }
+
+        // Use saved top position to calculate new y
+        let topY = savedTopY ?? (frame.origin.y + frame.height)
+        let newY = topY - targetSize.height
+
+        let newFrame = NSRect(origin: NSPoint(x: frame.origin.x, y: newY), size: targetSize)
+        setFrame(newFrame, display: true, animate: false)
     }
 
     private func updateView() {
-        let view = DynamicIslandView(state: currentState)
+        let view = DynamicIslandRootView(
+            windows: claudeWindows,
+            states: windowStates,
+            isExpanded: isExpanded,
+            onToggle: { [weak self] in self?.toggleExpanded() },
+            onSelectWindow: { [weak self] window in self?.focusWindow(window) }
+        )
         hostingView?.rootView = view
     }
 
-    private func focusTerminal() {
-        let appRef = AXUIElementCreateApplication(claudeWindow.processID)
+    private func focusWindow(_ window: ClaudeWindow) {
+        let appRef = AXUIElementCreateApplication(window.processID)
         var windowsRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &windowsRef) == .success,
            let windows = windowsRef as? [AXUIElement] {
@@ -125,10 +191,10 @@ class DynamicIslandPanel: NSPanel {
                 var pt = CGPoint.zero, sz = CGSize.zero
                 AXValueGetValue(p as! AXValue, .cgPoint, &pt)
                 AXValueGetValue(s as! AXValue, .cgSize, &sz)
-                let dx = pt.x - claudeWindow.frame.origin.x
-                let dy = pt.y - claudeWindow.frame.origin.y
-                let dw = sz.width - claudeWindow.frame.width
-                let dh = sz.height - claudeWindow.frame.height
+                let dx = pt.x - window.frame.origin.x
+                let dy = pt.y - window.frame.origin.y
+                let dw = sz.width - window.frame.width
+                let dh = sz.height - window.frame.height
                 let dist = dx * dx + dy * dy + dw * dw + dh * dh
                 if best == nil || dist < best!.1 { best = (w, dist) }
             }
@@ -138,156 +204,274 @@ class DynamicIslandPanel: NSPanel {
                 AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             }
         }
-        NSRunningApplication(processIdentifier: claudeWindow.processID)?
+        NSRunningApplication(processIdentifier: window.processID)?
             .activate(options: [.activateIgnoringOtherApps])
+
+        // Collapse after selecting
+        isExpanded = false
+        animateSizeChange()
+        updateView()
     }
 
-    // Click handling
-    private var mouseDownLocation: NSPoint = .zero
-    private var didDrag: Bool = false
-    private let dragThreshold: CGFloat = 4.0
+    // Drag handling
+    private var initialMouseLocation: NSPoint = .zero
+    private var initialWindowLocation: NSPoint = .zero
+    private var isDragging = false
+    private let dragThreshold: CGFloat = 3.0
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownLocation = event.locationInWindow
-        didDrag = false
+        initialMouseLocation = NSEvent.mouseLocation
+        initialWindowLocation = frame.origin
+        isDragging = false
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let p = event.locationInWindow
-        let dx = p.x - mouseDownLocation.x
-        let dy = p.y - mouseDownLocation.y
-        if !didDrag && (dx * dx + dy * dy) >= dragThreshold * dragThreshold {
-            didDrag = true
-            performDrag(with: event)
+        let currentMouseLocation = NSEvent.mouseLocation
+        let dx = currentMouseLocation.x - initialMouseLocation.x
+        let dy = currentMouseLocation.y - initialMouseLocation.y
+
+        // Check if we've moved past the drag threshold
+        if !isDragging && (dx * dx + dy * dy) >= dragThreshold * dragThreshold {
+            isDragging = true
+        }
+
+        if isDragging {
+            // Calculate new window position
+            let newOrigin = NSPoint(
+                x: initialWindowLocation.x + dx,
+                y: initialWindowLocation.y + dy
+            )
+            setFrameOrigin(newOrigin)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if didDrag { return }
-        focusTerminal()
-    }
-}
-
-// MARK: - Dynamic Island View
-struct DynamicIslandView: View {
-    let state: IslandState
-
-    var body: some View {
-        ZStack {
-            if state.status == .idle {
-                CompactIslandView()
-            } else {
-                ExpandedIslandView(state: state)
-            }
+        if isDragging {
+            // Update saved top position after drag
+            savedTopY = frame.origin.y + frame.height
+            // Save position for next launch
+            savePosition()
+            return
         }
-        .allowsHitTesting(false)
+        toggleExpanded()
     }
-}
 
-// MARK: - Compact View (single dot)
-struct CompactIslandView: View {
-    var body: some View {
-        ZStack {
-            // Outer glow
-            Circle()
-                .fill(Color.green.opacity(0.3))
-                .frame(width: 24, height: 24)
-                .blur(radius: 4)
+    private func savePosition() {
+        let defaults = UserDefaults.standard
+        defaults.set(frame.origin.x, forKey: "islandPositionX")
+        defaults.set(frame.origin.y, forKey: "islandPositionY")
+    }
 
-            // Main dot
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.4, green: 1.0, blue: 0.5),
-                            Color(red: 0.2, green: 0.78, blue: 0.35),
-                            Color(red: 0.1, green: 0.5, blue: 0.2)
-                        ],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 10
-                    )
-                )
-                .frame(width: 12, height: 12)
-
-            // Highlight
-            Circle()
-                .fill(Color.white.opacity(0.5))
-                .frame(width: 4, height: 4)
-                .offset(x: -2, y: -2)
+    private func loadSavedPosition() -> NSPoint? {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "islandPositionX") != nil &&
+           defaults.object(forKey: "islandPositionY") != nil {
+            let x = defaults.double(forKey: "islandPositionX")
+            let y = defaults.double(forKey: "islandPositionY")
+            return NSPoint(x: x, y: y)
         }
-        .frame(width: 28, height: 28)
+        return nil
     }
 }
 
-// MARK: - Expanded View (capsule with info)
-struct ExpandedIslandView: View {
-    let state: IslandState
+// MARK: - Root View
+struct DynamicIslandRootView: View {
+    let windows: [ClaudeWindow]
+    let states: [ClaudeWindow: IslandState]
+    let isExpanded: Bool
+    let onToggle: () -> Void
+    let onSelectWindow: (ClaudeWindow) -> Void
 
-    @State private var glowAnimation = false
+    var body: some View {
+        if isExpanded {
+            ExpandedListView(
+                windows: windows,
+                states: states,
+                onSelectWindow: onSelectWindow
+            )
+        } else {
+            CompactAggregatedView(windows: windows, states: states)
+        }
+    }
+}
+
+// MARK: - Compact View (aggregated status)
+struct CompactAggregatedView: View {
+    let windows: [ClaudeWindow]
+    let states: [ClaudeWindow: IslandState]
 
     var body: some View {
         ZStack {
-            // Background capsule
             Capsule()
                 .fill(Color.black)
-                .frame(width: 136, height: 40)
+                .frame(width: 50, height: 26)
 
-            // Inner content
-            HStack(spacing: 10) {
-                // Status dot with glow
-                ZStack {
-                    if state.status != .idle {
-                        Circle()
-                            .fill(statusColor.opacity(0.5))
-                            .frame(width: 20, height: 20)
-                            .blur(radius: glowAnimation ? 6 : 3)
-                            .animation(
-                                .easeInOut(duration: 0.8)
-                                .repeatForever(autoreverses: true),
-                                value: glowAnimation
-                            )
-                    }
+            // Show action hint or count
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(aggregatedColor)
+                    .frame(width: 10, height: 10)
 
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    statusColorBright,
-                                    statusColor,
-                                    statusColorDark
-                                ],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: 6
-                            )
-                        )
-                        .frame(width: 12, height: 12)
-                }
-
-                // Text content
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusText)
-                        .font(.system(size: 11, weight: .medium))
+                // Show action hint if waiting, otherwise show count
+                if let action = primaryWaitingAction {
+                    Text(actionText(action))
+                        .font(.system(size: 8, weight: .medium))
                         .foregroundColor(.white)
-
-                    if let info = state.sessionInfo {
-                        Text(sessionInfoText(info))
-                            .font(.system(size: 9))
-                            .foregroundColor(Color(white: 0.6))
-                    }
+                } else if windowCount > 1 {
+                    Text("\(windowCount)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.white)
                 }
-
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
         }
-        .frame(width: 140, height: 44)
-        .onAppear {
-            glowAnimation = true
+        .frame(width: 50, height: 26)
+    }
+
+    private var windowCount: Int {
+        windows.count
+    }
+
+    private var primaryWaitingAction: WaitingAction? {
+        // Find the first waiting window's action
+        for window in windows {
+            if let state = states[window], state.status == .waiting {
+                return state.waitingAction
+            }
         }
-        .onChange(of: state.status) { _ in
-            glowAnimation = true
+        return nil
+    }
+
+    private func actionText(_ action: WaitingAction) -> String {
+        switch action {
+        case .yesNo: return "Y/N"
+        case .select: return "选择"
+        case .input: return "输入"
+        }
+    }
+
+    private var aggregatedStatus: IslandStatus {
+        // Priority: waiting > thinking > idle
+        var hasThinking = false
+        for window in windows {
+            if let state = states[window] {
+                if state.status == .waiting { return .waiting }
+                if state.status == .thinking { hasThinking = true }
+            }
+        }
+        return hasThinking ? .thinking : .idle
+    }
+
+    private var aggregatedColor: Color {
+        switch aggregatedStatus {
+        case .idle: return Color(red: 0.2, green: 0.78, blue: 0.35)
+        case .thinking: return Color(red: 1.0, green: 0.23, blue: 0.19)
+        case .waiting: return Color(red: 1.0, green: 0.8, blue: 0.0)
+        }
+    }
+}
+
+// MARK: - Expanded List View
+struct ExpandedListView: View {
+    let windows: [ClaudeWindow]
+    let states: [ClaudeWindow: IslandState]
+    let onSelectWindow: (ClaudeWindow) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack {
+                Text("Claude 窗口")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text("\(windows.count)")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(white: 0.6))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            Divider()
+                .background(Color(white: 0.3))
+
+            // Window list - no ScrollView, let it size naturally
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(windows, id: \.windowID) { window in
+                    WindowItemView(
+                        window: window,
+                        state: states[window] ?? IslandState(status: .idle),
+                        onSelect: { onSelectWindow(window) }
+                    )
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .background(Color.black)
+        .cornerRadius(12)
+    }
+}
+
+// MARK: - Window Item View
+struct WindowItemView: View {
+    let window: ClaudeWindow
+    let state: IslandState
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                // Status indicator
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 8, height: 8)
+
+                // Window title or status
+                Text(statusLineText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .background(Color(white: 0.15))
+        .cornerRadius(4)
+        .padding(.horizontal, 4)
+    }
+
+    private var statusLineText: String {
+        var parts: [String] = [statusText]
+
+        // Show action hint for waiting state
+        if state.status == .waiting, let action = state.waitingAction {
+            parts.append(actionText(action))
+        }
+
+        if let info = state.sessionInfo {
+            if let round = info.round {
+                parts.append("R\(round)")
+            }
+            if let tokens = info.tokensUsed {
+                if tokens >= 1000 {
+                    let k = Double(tokens) / 1000.0
+                    parts.append(String(format: "%.1fk", k))
+                } else {
+                    parts.append("\(tokens)")
+                }
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func actionText(_ action: WaitingAction) -> String {
+        switch action {
+        case .yesNo: return "Y/N"
+        case .select: return "↑↓+Enter"
+        case .input: return "输入"
         }
     }
 
@@ -299,43 +483,11 @@ struct ExpandedIslandView: View {
         }
     }
 
-    private var statusColorBright: Color {
-        switch state.status {
-        case .idle: return Color(red: 0.4, green: 1.0, blue: 0.5)
-        case .thinking: return Color(red: 1.0, green: 0.4, blue: 0.4)
-        case .waiting: return Color(red: 1.0, green: 0.95, blue: 0.5)
-        }
-    }
-
-    private var statusColorDark: Color {
-        switch state.status {
-        case .idle: return Color(red: 0.1, green: 0.5, blue: 0.2)
-        case .thinking: return Color(red: 0.6, green: 0.1, blue: 0.1)
-        case .waiting: return Color(red: 0.7, green: 0.6, blue: 0.1)
-        }
-    }
-
     private var statusText: String {
         switch state.status {
         case .idle: return "空闲"
         case .thinking: return "思考中"
         case .waiting: return "等待选择"
         }
-    }
-
-    private func sessionInfoText(_ info: SessionInfo) -> String {
-        var parts: [String] = []
-        if let round = info.round {
-            parts.append("第 \(round) 轮")
-        }
-        if let tokens = info.tokensUsed {
-            if tokens >= 1000 {
-                let k = Double(tokens) / 1000.0
-                parts.append(String(format: "%.1fk tokens", k))
-            } else {
-                parts.append("\(tokens) tokens")
-            }
-        }
-        return parts.joined(separator: " · ")
     }
 }

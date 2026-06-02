@@ -21,6 +21,76 @@ private func logToFile(_ message: String) {
     }
 }
 
+/// Check if a tty is in raw mode (allows arrow key navigation)
+private func isTTYInRawMode(pid: pid_t) -> Bool {
+    logToFile("isTTYInRawMode called for pid \(pid)")
+
+    // Get the tty device for this process using lsof
+    let task = Process()
+    task.launchPath = "/usr/sbin/lsof"
+    task.arguments = ["-p", "\(pid)"]
+
+    let pipe = Pipe()
+    task.standardOutput = pipe
+    task.standardError = FileHandle.nullDevice
+
+    do {
+        try task.run()
+        task.waitUntilExit()
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = String(data: data, encoding: .utf8) ?? ""
+        logToFile("lsof output length: \(output.count)")
+
+        // Find the tty device (format: "name pid user 0u CHR ... /dev/ttysXXX")
+        var ttyPath: String?
+        for line in output.components(separatedBy: "\n") {
+            // Look for stdin (0u) with tty device
+            if line.contains("0u") && line.contains("/dev/tty") {
+                // Extract the tty path from the end of the line
+                if let range = line.range(of: "/dev/tty") {
+                    ttyPath = String(line[range.lowerBound...])
+                        .trimmingCharacters(in: .whitespaces)
+                    logToFile("Found TTY: \(ttyPath ?? "nil")")
+                    break
+                }
+            }
+        }
+
+        guard let tty = ttyPath else {
+            return false
+        }
+
+        // Check if tty is in raw mode using stty
+        let sttyTask = Process()
+        sttyTask.launchPath = "/bin/stty"
+        sttyTask.arguments = ["-f", tty, "-a"]
+
+        let sttyPipe = Pipe()
+        sttyTask.standardOutput = sttyPipe
+        sttyTask.standardError = FileHandle.nullDevice
+
+        try sttyTask.run()
+        sttyTask.waitUntilExit()
+
+        let sttyData = sttyPipe.fileHandleForReading.readDataToEndOfFile()
+        let sttyOutput = String(data: sttyData, encoding: .utf8) ?? ""
+
+        // Raw mode indicators:
+        // - icanon (canonical mode) is OFF: "-icanon"
+        // This means the terminal is in raw mode and can accept arrow keys
+        if sttyOutput.contains("-icanon") {
+            logToFile("TTY \(tty) is in RAW mode (-icanon)")
+            return true
+        }
+
+        return false
+    } catch {
+        logToFile("isTTYInRawMode error: \(error)")
+        return false
+    }
+}
+
 /// Traffic light state
 enum TrafficLightState {
     case red      // Claude is outputting
@@ -32,6 +102,13 @@ enum TrafficLightState {
 struct SessionInfo {
     var round: Int?           // Current conversation round
     var tokensUsed: Int?      // Tokens used (actual count, e.g., 12300 for "12.3k tokens")
+}
+
+/// Action type for waiting state
+enum WaitingAction {
+    case yesNo       // Need to type Y/N
+    case select      // Use arrow keys to select, Enter to confirm
+    case input       // Need to type something
 }
 
 /// Status for the dynamic island
@@ -54,15 +131,18 @@ enum IslandStatus {
 struct IslandState {
     var status: IslandStatus
     var sessionInfo: SessionInfo?
+    var waitingAction: WaitingAction?  // What action is needed when waiting
 
-    init(status: IslandStatus, sessionInfo: SessionInfo? = nil) {
+    init(status: IslandStatus, sessionInfo: SessionInfo? = nil, waitingAction: WaitingAction? = nil) {
         self.status = status
         self.sessionInfo = sessionInfo
+        self.waitingAction = waitingAction
     }
 
-    init(from state: TrafficLightState, sessionInfo: SessionInfo? = nil) {
+    init(from state: TrafficLightState, sessionInfo: SessionInfo? = nil, waitingAction: WaitingAction? = nil) {
         self.status = IslandStatus(from: state)
         self.sessionInfo = sessionInfo
+        self.waitingAction = waitingAction
     }
 }
 
@@ -109,7 +189,8 @@ class ProcessMonitor {
             outputRegion: outputRegion,
             normalizedOutput: normalized,
             track: &track,
-            windowID: window.windowID
+            windowID: window.windowID,
+            pid: window.claudePID
         )
 
         track.lastState = state
@@ -127,7 +208,41 @@ class ProcessMonitor {
         }
 
         let sessionInfo = parseSessionInfo(from: rawContent)
-        return IslandState(from: basicState, sessionInfo: sessionInfo)
+        let waitingAction = basicState == .yellow ? detectWaitingAction(from: rawContent, pid: window.claudePID) : nil
+        return IslandState(from: basicState, sessionInfo: sessionInfo, waitingAction: waitingAction)
+    }
+
+    /// Detect what kind of action is needed when waiting
+    private func detectWaitingAction(from text: String, pid: pid_t) -> WaitingAction? {
+        let lines = text.components(separatedBy: "\n")
+        let tail = Array(lines.suffix(20))
+
+        // Check for selection cursor (❯) at line start with number
+        let cursorAtStart = try? NSRegularExpression(pattern: #"^\s*❯\s+\d"#)
+        for line in tail {
+            if cursorAtStart?.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil {
+                return .select
+            }
+        }
+
+        // Check for Y/N prompts
+        let joined = tail.joined(separator: "\n").lowercased()
+        if joined.contains("[y/n]") || joined.contains("(y/n)") || joined.contains("(y/n/a)") {
+            return .yesNo
+        }
+
+        // Check for Yes/No options on adjacent lines
+        for i in 0..<tail.count-1 {
+            let line1 = tail[i].lowercased()
+            let line2 = tail[i+1].lowercased()
+            if (line1.contains("yes") && line2.contains("no")) ||
+               (line1.contains("no") && line2.contains("yes")) {
+                return .yesNo
+            }
+        }
+
+        // Default to input needed
+        return .input
     }
 
     /// Extract session info from terminal output
@@ -202,15 +317,14 @@ class ProcessMonitor {
         outputRegion: String,
         normalizedOutput: String,
         track: inout WindowTrack,
-        windowID: CGWindowID
+        windowID: CGWindowID,
+        pid: pid_t
     ) -> TrafficLightState {
         let now = Date()
 
-        // YELLOW first: explicit selection prompts. Highest priority — even if
-        // the spinner is still ticking, if the user is being asked to pick, the
-        // light should call that out.
+        // YELLOW: Check for real selection menu (cursor + numbered options)
         if looksLikeSelectionPrompt(outputRegion) {
-            logToFile("[\(windowID)] YELLOW (selection prompt)")
+            logToFile("[\(windowID)] YELLOW (selection menu)")
             return .yellow
         }
 
@@ -239,64 +353,45 @@ class ProcessMonitor {
     }
 
     private func looksLikeSelectionPrompt(_ text: String) -> Bool {
-        // Claude Code's actual selection menu lives in the last few lines just
-        // above the input box. Looking 40 lines deep was too greedy — it
-        // false-positively matched any document or chat message that happens
-        // to contain "1." "2." "3.", which then *locked* the light on YELLOW
-        // because YELLOW outranks RED.
-        //
-        // Tighten the rule:
-        //   - only inspect the last 12 lines
-        //   - require LINE-START matches (after optional leading whitespace
-        //     and an optional bullet glyph "❯" / ">"), not substring hits
-        //   - require numbered items 1 and 2 to be on adjacent-ish lines
-        //   - drop the "do you want ... yes ... no" heuristic; it triggers on
-        //     ordinary prose
+        // Claude Code's selection menu is right above the input box.
+        // Only check the last 8 lines to avoid matching old menus in terminal history.
         let lines = text.components(separatedBy: "\n")
-        let tail = Array(lines.suffix(12))
-        let lower = tail.map { $0.lowercased() }
+        let tail = Array(lines.suffix(8))
 
-        // Yes/no prompts that Claude Code actually renders.
-        let joined = lower.joined(separator: "\n")
-        if joined.contains("[y/n]") { return true }
-        if joined.contains("(y/n)") { return true }
-        if joined.contains("(y/n/a)") { return true }
+        var cursorLineIndex: Int?
+        var numberedLines: [Int] = []
 
-        // Numbered menu: lines like "  ❯ 1. foo" or "1) foo" or "[1] foo".
-        // Pattern: optional leading whitespace, optional cursor glyph, then
-        // the digit, then "." or ")" or "]" — followed by a space and text.
-        let itemRe = try? NSRegularExpression(
-            pattern: #"^\s*(?:[❯>*]\s*)?(?:\[(\d+)\]|(\d+)[.)])\s+\S"#
-        )
-        guard let re = itemRe else { return false }
+        for (i, line) in tail.enumerated() {
+            // Check for cursor at line start: "  ❯ 1." or "❯ 1."
+            let cursorAtStart = try? NSRegularExpression(pattern: #"^\s*❯\s+\d"#)
+            if cursorAtStart?.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil {
+                cursorLineIndex = i
+            }
 
-        var firstItemLine: Int? = nil
-        var secondItemLine: Int? = nil
-        for (i, raw) in tail.enumerated() {
-            let ns = raw as NSString
-            let range = NSRange(location: 0, length: ns.length)
-            guard let m = re.firstMatch(in: raw, range: range) else { continue }
-            // Extract the digit from whichever group matched.
-            let g1 = m.range(at: 1), g2 = m.range(at: 2)
-            let digitStr: String
-            if g1.location != NSNotFound {
-                digitStr = ns.substring(with: g1)
-            } else if g2.location != NSNotFound {
-                digitStr = ns.substring(with: g2)
-            } else { continue }
-            guard let n = Int(digitStr) else { continue }
-            if n == 1 { firstItemLine = i }
-            if n == 2 { secondItemLine = i }
+            // Check for numbered options without cursor: "   1. xxx" or "  2) xxx"
+            let numberedLine = try? NSRegularExpression(pattern: #"^\s*\d+[.)\]]\s+\S"#)
+            if numberedLine?.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil {
+                if !line.contains("❯") {
+                    numberedLines.append(i)
+                }
+            }
         }
 
-        // Both "1" and "2" must appear, on lines close together (an actual
-        // menu, not coincidental numbered prose scattered around).
-        if let a = firstItemLine, let b = secondItemLine, abs(a - b) <= 3 {
-            // Diagnostic: log the actual lines that triggered the match so
-            // we can tell real menus from prose false-positives.
-            logToFile("YELLOW match: line[\(a)]=\(repr(tail[a])) line[\(b)]=\(repr(tail[b]))")
+        // Real menu: cursor on a numbered line, AND at least one other numbered line nearby
+        if let cursorIdx = cursorLineIndex {
+            for numIdx in numberedLines {
+                if abs(cursorIdx - numIdx) <= 3 {
+                    return true
+                }
+            }
+        }
+
+        // Also check for Y/N prompts in last few lines
+        let joined = tail.joined(separator: "\n").lowercased()
+        if joined.contains("[y/n]") || joined.contains("(y/n)") || joined.contains("(y/n/a)") {
             return true
         }
+
         return false
     }
 

@@ -7,7 +7,8 @@ private let logger = Logger(subsystem: "com.dynamicisland.app", category: "detec
 /// Represents a terminal window running Claude Code
 struct ClaudeWindow: Hashable {
     let windowID: CGWindowID
-    let processID: pid_t
+    let processID: pid_t       // Terminal app's pid
+    let claudePID: pid_t        // Claude process's pid (for tty detection)
     let windowTitle: String
     let appName: String
     let frame: CGRect
@@ -56,14 +57,16 @@ class WindowDetector {
         guard !claudePIDs.isEmpty else { return [] }
 
         // 3. Walk up each Claude pid's ancestry in the snapshot to find a
-        //    terminal app process.
+        //    terminal app process. Also map terminal PID -> claude PID.
         var terminalPIDs = Set<pid_t>()
+        var terminalToClaudePID: [pid_t: pid_t] = [:]  // Map terminal PID to claude PID
         for cpid in claudePIDs {
             var cur: pid_t = cpid
             for _ in 0..<10 {
                 guard let parent = snap.ppid[cur], parent > 0 else { break }
                 if let comm = snap.comm[parent], isTerminalComm(comm) {
                     terminalPIDs.insert(parent)
+                    terminalToClaudePID[parent] = cpid  // Remember which claude process
                     break
                 }
                 cur = parent
@@ -96,9 +99,11 @@ class WindowDetector {
                 width: width,
                 height: height
             )
+            let claudePID = terminalToClaudePID[pid] ?? pid
             claudeWindows.append(ClaudeWindow(
                 windowID: windowID,
                 processID: pid,
+                claudePID: claudePID,
                 windowTitle: title,
                 appName: ownerName,
                 frame: frame

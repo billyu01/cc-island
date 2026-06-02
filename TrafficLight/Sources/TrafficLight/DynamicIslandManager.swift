@@ -8,7 +8,7 @@ private let logger = Logger(subsystem: "com.dynamicisland.app", category: "manag
 class DynamicIslandManager {
     private let windowDetector: WindowDetector
     private let processMonitor: ProcessMonitor
-    private var islandWindows: [ClaudeWindow: DynamicIslandPanel] = [:]
+    private var islandPanel: DynamicIslandPanel?
     private var timer: Timer?
 
     private let workQueue = DispatchQueue(label: "com.dynamicisland.work", qos: .utility)
@@ -64,27 +64,19 @@ class DynamicIslandManager {
     }
 
     private func applyToUI(currentWindows: [ClaudeWindow], states: [ClaudeWindow: IslandState]) {
-        let currentSet = Set(currentWindows)
-
-        // Drop panels for windows that disappeared
-        for (window, panel) in islandWindows where !currentSet.contains(window) {
-            panel.close()
-            islandWindows.removeValue(forKey: window)
+        // Create single panel if needed
+        if islandPanel == nil && !currentWindows.isEmpty {
+            islandPanel = DynamicIslandPanel(claudeWindows: currentWindows)
+            islandPanel?.show()
         }
 
-        // Spin up panels for new windows
-        for window in currentWindows where islandWindows[window] == nil {
-            let panel = DynamicIslandPanel(claudeWindow: window)
-            islandWindows[window] = panel
-            panel.show()
-        }
-
-        // Update each panel
-        for window in currentWindows {
-            guard let panel = islandWindows[window] else { continue }
-            panel.updatePosition(near: window.frame)
-            if let state = states[window] {
-                panel.apply(state: state)
+        // Update panel with all windows and states
+        if let panel = islandPanel {
+            if currentWindows.isEmpty {
+                panel.close()
+                islandPanel = nil
+            } else {
+                panel.update(windows: currentWindows, states: states)
             }
         }
     }
