@@ -3,11 +3,11 @@ import Cocoa
 import ApplicationServices
 import os.log
 
-private let logger = Logger(subsystem: "com.trafficlight.app", category: "monitor")
+private let logger = Logger(subsystem: "com.dynamicisland.app", category: "monitor")
 
 // File logger for debugging
 private func logToFile(_ message: String) {
-    let logPath = "/tmp/trafficlight_debug.log"
+    let logPath = "/tmp/dynamic_island_debug.log"
     let timestamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
     let line = "[\(timestamp)] \(message)\n"
     if let data = line.data(using: .utf8) {
