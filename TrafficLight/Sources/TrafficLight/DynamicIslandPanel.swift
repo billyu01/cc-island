@@ -43,19 +43,30 @@ class DynamicIslandPanel: NSPanel {
 
     func show() {
         makeKeyAndOrderFront(nil)
+        updatePosition()  // Position at screen top center
     }
 
     func updatePosition(near terminalFrame: CGRect) {
-        // Position at top-left corner of terminal window (with small offset)
-        let x = terminalFrame.origin.x + 8
+        // Ignore terminal frame - always position at screen top center
+        updatePosition()
+    }
 
-        // Convert from CGDisplay coordinates to AppKit coordinates
-        let screenFrame = NSScreen.main?.frame ?? NSRect.zero
-        // CGDisplay Y is from top-left, AppKit Y is from bottom-left
-        let terminalTopInCG = terminalFrame.origin.y + terminalFrame.height
-        let appKitY = screenFrame.height - terminalTopInCG - 8
+    /// Position the island at the top center of the screen (like iPhone Dynamic Island)
+    private func updatePosition() {
+        guard let screen = NSScreen.main else { return }
+        let screenFrame = screen.frame
 
-        setFrameOrigin(NSPoint(x: x, y: appKitY))
+        // Position at top center of screen, below the camera notch area
+        let islandWidth = frame.width
+        let x = (screenFrame.width - islandWidth) / 2  // Center horizontally
+
+        // Place near the top of the screen (with small offset from menu bar)
+        // On MacBooks with notch, this will be in the notch area
+        // On displays without notch, it will be just below the menu bar
+        let topOffset: CGFloat = 8
+        let y = screenFrame.height - frame.height - topOffset
+
+        setFrameOrigin(NSPoint(x: x, y: y))
     }
 
     /// Push a new state in from the manager.
@@ -77,11 +88,15 @@ class DynamicIslandPanel: NSPanel {
 
     private func animateSizeChange(toExpanded: Bool) {
         let targetSize = toExpanded ? expandedSize : compactSize
-        let currentFrame = self.frame
-        let newFrame = NSRect(
-            origin: currentFrame.origin,
-            size: targetSize
-        )
+        guard let screen = NSScreen.main else { return }
+        let screenFrame = screen.frame
+
+        // Keep centered horizontally at top of screen
+        let x = (screenFrame.width - targetSize.width) / 2
+        let topOffset: CGFloat = 8
+        let y = screenFrame.height - targetSize.height - topOffset
+
+        let newFrame = NSRect(origin: NSPoint(x: x, y: y), size: targetSize)
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25

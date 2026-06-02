@@ -7,3 +7,4 @@
 {"source":"user-event","type":"click","text":"C\n    \n      选项数量\n      等待选择时显示 \"3 个选项\"","choice":"options-count","id":null,"timestamp":1780368617810}
 {"source":"user-event","type":"click","text":"D\n    \n      会话信息\n      当前对话轮次、token 使用量等","choice":"session-info","id":null,"timestamp":1780368618173}
 {"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/final-design.html"}
+{"type":"server-stopped","reason":"idle timeout"}
