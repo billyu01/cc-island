@@ -28,6 +28,44 @@ enum TrafficLightState {
     case green    // Idle / completed
 }
 
+/// Session information extracted from terminal output
+struct SessionInfo {
+    var round: Int?           // Current conversation round
+    var tokensUsed: Int?      // Tokens used (in thousands)
+}
+
+/// Status for the dynamic island
+enum IslandStatus {
+    case idle      // Green - compact
+    case thinking  // Red - expanded
+    case waiting   // Yellow - expanded
+
+    /// Convert from TrafficLightState
+    init(from state: TrafficLightState) {
+        switch state {
+        case .green: self = .idle
+        case .red: self = .thinking
+        case .yellow: self = .waiting
+        }
+    }
+}
+
+/// Combined state for dynamic island
+struct IslandState {
+    var status: IslandStatus
+    var sessionInfo: SessionInfo?
+
+    init(status: IslandStatus, sessionInfo: SessionInfo? = nil) {
+        self.status = status
+        self.sessionInfo = sessionInfo
+    }
+
+    init(from state: TrafficLightState, sessionInfo: SessionInfo? = nil) {
+        self.status = IslandStatus(from: state)
+        self.sessionInfo = sessionInfo
+    }
+}
+
 /// Per-window tracking state. Keyed by (pid, windowID) so multiple terminals
 /// belonging to the same app no longer trample each other.
 private struct WindowKey: Hashable {
@@ -77,6 +115,75 @@ class ProcessMonitor {
         track.lastState = state
         tracks[key] = track
         return state
+    }
+
+    /// Get the full island state including session info
+    func getIslandState(for window: ClaudeWindow) -> IslandState {
+        let basicState = getState(for: window)
+
+        // Try to get session info from terminal content
+        guard let rawContent = getTerminalContent(for: window) else {
+            return IslandState(from: basicState)
+        }
+
+        let sessionInfo = parseSessionInfo(from: rawContent)
+        return IslandState(from: basicState, sessionInfo: sessionInfo)
+    }
+
+    /// Extract session info from terminal output
+    /// Looks for patterns like "Tokens: 12.3k" or "1.2k tokens"
+    private func parseSessionInfo(from text: String) -> SessionInfo? {
+        var info = SessionInfo()
+
+        // Match token usage patterns: "12.3k tokens", "Tokens: 1,234", "1.2k tokens"
+        let tokenPatterns = [
+            #"(\d+(?:\.\d+)?)[kK]\s*tokens"#,
+            #"[Tt]okens?:\s*(\d+(?:[,.\d]*))"#,
+            #"(\d+(?:[,.\d]*))\s*tokens"#
+        ]
+
+        for pattern in tokenPatterns {
+            if let match = text.range(of: pattern, options: .regularExpression) {
+                let matched = String(text[match])
+                // Extract number from match
+                let numPattern = #"(\d+(?:\.\d+)?)"#
+                if let numRange = matched.range(of: numPattern, options: .regularExpression) {
+                    let numStr = String(matched[numRange])
+                        .replacingOccurrences(of: ",", with: "")
+                    if let num = Double(numStr) {
+                        // If matched pattern contains 'k', multiply by 1000
+                        if matched.lowercased().contains("k") {
+                            info.tokensUsed = Int(num * 1000)
+                        } else {
+                            info.tokensUsed = Int(num)
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
+        // Match round number: "[1]", "Round 2", "turn 3"
+        let roundPatterns = [
+            #"\[(\d+)\]"#,
+            #"[Rr]ound\s*(\d+)"#,
+            #"[Tt]urn\s*(\d+)"#
+        ]
+
+        for pattern in roundPatterns {
+            if let match = text.range(of: pattern, options: .regularExpression) {
+                let matched = String(text[match])
+                if let numRange = matched.range(of: #"\d+"#, options: .regularExpression) {
+                    if let num = Int(String(matched[numRange])) {
+                        info.round = num
+                        break
+                    }
+                }
+            }
+        }
+
+        // Return info only if we found something useful
+        return (info.tokensUsed != nil || info.round != nil) ? info : nil
     }
 
     /// Forget windows that no longer exist so the dictionary doesn't leak.
@@ -278,7 +385,7 @@ class ProcessMonitor {
     /// case with iTerm2), `kAXWindowsAttribute` returns ALL of them. We must
     /// pick the one whose on-screen frame matches `window.frame`, otherwise
     /// the two traffic lights end up reading the same text.
-    private func getTerminalContent(for window: ClaudeWindow) -> String? {
+    internal func getTerminalContent(for window: ClaudeWindow) -> String? {
         let appRef = AXUIElementCreateApplication(window.processID)
 
         var windowsRef: CFTypeRef?
