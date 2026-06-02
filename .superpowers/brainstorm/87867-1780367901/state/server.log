@@ -1,0 +1,9 @@
+{"type":"server-started","port":55344,"host":"127.0.0.1","url_host":"localhost","url":"http://localhost:55344","screen_dir":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content","state_dir":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/state"}
+{"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/dynamic-island-styles.html"}
+{"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/expand-content.html"}
+{"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/more-designs.html"}
+{"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/info-content.html"}
+{"source":"user-event","type":"click","text":"A\n    \n      状态文字\n      \"思考中\" / \"等待选择\" / \"空闲\"","choice":"status-text","id":null,"timestamp":1780368616671}
+{"source":"user-event","type":"click","text":"C\n    \n      选项数量\n      等待选择时显示 \"3 个选项\"","choice":"options-count","id":null,"timestamp":1780368617810}
+{"source":"user-event","type":"click","text":"D\n    \n      会话信息\n      当前对话轮次、token 使用量等","choice":"session-info","id":null,"timestamp":1780368618173}
+{"type":"screen-added","file":"/Users/yuwenbiao/Documents/code/test/cc_island/.superpowers/brainstorm/87867-1780367901/content/final-design.html"}

@@ -1,0 +1,85 @@
+<h2>灵动岛风格设计方案</h2>
+<p class="subtitle">将红绿灯改造为类似 iPhone Dynamic Island 的形态</p>
+
+<div class="cards">
+  <div class="card" data-choice="minimal" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:linear-gradient(135deg,#1a1a1a,#2d2d2d);padding:20px;border-radius:12px;">
+      <div style="display:flex;justify-content:center;align-items:center;gap:8px;">
+        <div style="width:12px;height:12px;border-radius:50%;background:#ff3b30;box-shadow:0 0 8px #ff3b30;"></div>
+      </div>
+      <div style="background:#000;border-radius:20px;padding:8px 16px;margin-top:12px;display:flex;align-items:center;gap:8px;">
+        <div style="width:8px;height:8px;border-radius:50%;background:#ff3b30;"></div>
+        <div style="width:40px;height:4px;background:#333;border-radius:2px;"></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A. 极简药丸</h3>
+      <p>单色圆点 + 横条，最接近原生灵动岛。简洁但信息量少。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="tricolor" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:linear-gradient(135deg,#1a1a1a,#2d2d2d);padding:20px;border-radius:12px;">
+      <div style="display:flex;justify-content:center;align-items:center;gap:8px;">
+        <div style="width:12px;height:12px;border-radius:50%;background:#ff3b30;box-shadow:0 0 8px #ff3b30;"></div>
+      </div>
+      <div style="background:#000;border-radius:20px;padding:8px 16px;margin-top:12px;display:flex;align-items:center;gap:6px;">
+        <div style="width:8px;height:8px;border-radius:50%;background:#ff3b30;box-shadow:0 0 4px #ff3b30;"></div>
+        <div style="width:8px;height:8px;border-radius:50%;background:#333;"></div>
+        <div style="width:8px;height:8px;border-radius:50%;background:#333;"></div>
+        <div style="width:30px;height:4px;background:#222;border-radius:2px;margin-left:4px;"></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B. 三色药丸</h3>
+      <p>保留三色灯概念，横向排列在药丸内。当前状态高亮，其他暗淡。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="animated" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:linear-gradient(135deg,#1a1a1a,#2d2d2d);padding:20px;border-radius:12px;">
+      <div style="display:flex;justify-content:center;align-items:center;gap:8px;">
+        <div style="width:12px;height:12px;border-radius:50%;background:#34c759;box-shadow:0 0 8px #34c759;"></div>
+      </div>
+      <div style="background:#000;border-radius:24px;padding:10px 20px;margin-top:12px;display:flex;align-items:center;gap:10px;">
+        <div style="width:10px;height:10px;border-radius:50%;background:#34c759;box-shadow:0 0 6px #34c759;animation:pulse 1s infinite;"></div>
+        <div style="width:50px;height:6px;background:linear-gradient(90deg,#34c759,#333);border-radius:3px;"></div>
+      </div>
+      <style>@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.6}}</style>
+    </div>
+    <div class="card-image" style="background:linear-gradient(135deg,#1a1a1a,#2d2d2d);padding:20px;border-radius:12px;margin-top:8px;">
+      <div style="background:#000;border-radius:28px;padding:12px 24px;display:flex;align-items:center;gap:10px;">
+        <div style="width:12px;height:12px;border-radius:50%;background:#ffcc00;box-shadow:0 0 8px #ffcc00;"></div>
+        <div style="flex-direction:column;">
+          <div style="width:60px;height:5px;background:#ffcc00;border-radius:2px;margin-bottom:3px;"></div>
+          <div style="width:40px;height:4px;background:#333;border-radius:2px;"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C. 动态扩展</h3>
+      <p>根据状态动态变化尺寸：空闲时紧凑，忙碌/等待时展开显示更多信息。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="split" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:linear-gradient(135deg,#1a1a1a,#2d2d2d);padding:20px;border-radius:12px;">
+      <div style="display:flex;justify-content:center;gap:12px;">
+        <div style="background:#000;border-radius:20px;padding:6px 12px;display:flex;align-items:center;gap:6px;">
+          <div style="width:8px;height:8px;border-radius:50%;background:#ff3b30;box-shadow:0 0 4px #ff3b30;"></div>
+          <div style="width:20px;height:3px;background:#333;border-radius:1px;"></div>
+        </div>
+        <div style="background:#000;border-radius:20px;padding:6px 12px;display:flex;align-items:center;gap:6px;">
+          <div style="width:8px;height:8px;border-radius:50%;background:#34c759;box-shadow:0 0 4px #34c759;"></div>
+          <div style="width:20px;height:3px;background:#333;border-radius:1px;"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>D. 分离式岛</h3>
+      <p>每个 Claude 窗口一个独立的小岛，单击聚焦对应窗口。适合多窗口场景。</p>
+    </div>
+  </div>
+</div>
+
+<p style="margin-top:20px;color:#888;font-size:14px;">点击选择你偏好的方案，或告诉我你的想法。</p>
