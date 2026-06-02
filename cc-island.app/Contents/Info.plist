@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>TrafficLight</string>
+    <string>cc-island</string>
     <key>CFBundleDisplayName</key>
-    <string>TrafficLight</string>
+    <string>cc-island</string>
     <key>CFBundleIdentifier</key>
-    <string>com.trafficlight.app</string>
+    <string>com.cc-island.app</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleShortVersionString</key>
@@ -15,7 +15,7 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
-    <string>TrafficLight</string>
+    <string>cc-island</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

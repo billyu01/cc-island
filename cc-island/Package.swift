@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "TrafficLight",
+    name: "cc-island",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "TrafficLight", targets: ["TrafficLight"])
+        .executable(name: "cc-island", targets: ["cc-island"])
     ],
     targets: [
         .executableTarget(
-            name: "TrafficLight",
-            path: "Sources/TrafficLight"
+            name: "cc-island",
+            path: "Sources/cc-island"
         )
     ]
 )
