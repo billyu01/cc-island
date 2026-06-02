@@ -31,7 +31,7 @@ enum TrafficLightState {
 /// Session information extracted from terminal output
 struct SessionInfo {
     var round: Int?           // Current conversation round
-    var tokensUsed: Int?      // Tokens used (in thousands)
+    var tokensUsed: Int?      // Tokens used (actual count, e.g., 12300 for "12.3k tokens")
 }
 
 /// Status for the dynamic island
@@ -163,11 +163,12 @@ class ProcessMonitor {
             }
         }
 
-        // Match round number: "[1]", "Round 2", "turn 3"
+        // Match round number: "Round 2", "Turn 3", or "[1]" at line start
+        // Note: The bracket pattern is intentionally last to prefer explicit Round/Turn markers
         let roundPatterns = [
-            #"\[(\d+)\]"#,
             #"[Rr]ound\s*(\d+)"#,
-            #"[Tt]urn\s*(\d+)"#
+            #"[Tt]urn\s*(\d+)"#,
+            #"^\s*\[(\d+)\]"#  // Bracketed number at line start only
         ]
 
         for pattern in roundPatterns {
@@ -175,8 +176,11 @@ class ProcessMonitor {
                 let matched = String(text[match])
                 if let numRange = matched.range(of: #"\d+"#, options: .regularExpression) {
                     if let num = Int(String(matched[numRange])) {
-                        info.round = num
-                        break
+                        // Sanity check: round should be reasonable (1-999)
+                        if num >= 1 && num <= 999 {
+                            info.round = num
+                            break
+                        }
                     }
                 }
             }
