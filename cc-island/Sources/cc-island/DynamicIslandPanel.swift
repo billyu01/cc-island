@@ -177,6 +177,31 @@ class DynamicIslandPanel: NSPanel {
     }
 
     private func focusWindow(_ window: ClaudeWindow) {
+        // For minimized/hidden windows, try to activate the specific tab via AppleScript
+        if window.isMinimized {
+            // Try terminal-specific activation
+            let lowerName = window.appName.lowercased()
+            if lowerName.contains("ghostty") {
+                // Ghostty: just activate the app
+                if let app = NSRunningApplication(processIdentifier: window.processID) {
+                    app.activate(options: [.activateIgnoringOtherApps])
+                }
+            } else if lowerName.contains("terminal") {
+                // Terminal.app: try to activate specific tab via tty
+                if let claudeTty = getClaudeTty(for: window.claudePID) {
+                    activateTerminalTab(tty: claudeTty)
+                } else if let app = NSRunningApplication(processIdentifier: window.processID) {
+                    app.activate(options: [.activateIgnoringOtherApps])
+                }
+            } else if let app = NSRunningApplication(processIdentifier: window.processID) {
+                app.activate(options: [.activateIgnoringOtherApps])
+            }
+            isExpanded = false
+            animateSizeChange()
+            updateView()
+            return
+        }
+
         let appRef = AXUIElementCreateApplication(window.processID)
         var windowsRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &windowsRef) == .success,
@@ -211,6 +236,65 @@ class DynamicIslandPanel: NSPanel {
         isExpanded = false
         animateSizeChange()
         updateView()
+    }
+
+    /// Get tty for a Claude PID
+    private func getClaudeTty(for claudePID: pid_t) -> String? {
+        let task = Process()
+        task.launchPath = "/bin/ps"
+        task.arguments = ["-o", "pid=,tty=", "-p", "\(claudePID)"]
+
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+
+        do {
+            try task.run()
+            task.waitUntilExit()
+
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let output = String(data: data, encoding: .utf8) ?? ""
+
+            for line in output.components(separatedBy: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                let parts = trimmed.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+                if parts.count >= 2, parts[1].contains("ttys") {
+                    return parts[1]
+                }
+            }
+        } catch {
+            // Ignore
+        }
+        return nil
+    }
+
+    /// Activate Terminal.app tab with specific tty
+    private func activateTerminalTab(tty: String) {
+        let script = """
+        tell application "Terminal"
+            activate
+            set targetTty to "\(tty)"
+            set windowCount to count of windows
+            repeat with w from 1 to windowCount
+                try
+                    set tabCount to count of tabs of window w
+                    repeat with t from 1 to tabCount
+                        if tty of tab t of window w contains targetTty then
+                            set frontmost of window w to true
+                            set selected of tab t of window w to true
+                            return
+                        end if
+                    end repeat
+                end try
+            end repeat
+        end tell
+        """
+
+        let task = Process()
+        task.launchPath = "/usr/bin/osascript"
+        task.arguments = ["-e", script]
+        try? task.run()
+        task.waitUntilExit()
     }
 
     // Drag handling

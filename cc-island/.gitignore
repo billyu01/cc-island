@@ -1,0 +1,26 @@
+# Build artifacts
+*.app
+*.dSYM
+*.framework
+*.dylib
+*.a
+*.o
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Xcode
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+*.xcworkspace/*
+!*.xcworkspace/contents.xcworkspacedata
+DerivedData/
+*.ipa
+*.dSYM.zip
+
+# macOS
+.DS_Store
+*.swp
+*~.nib

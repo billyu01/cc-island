@@ -170,6 +170,14 @@ class ProcessMonitor {
 
     /// Get the current state for a Claude window.
     func getState(for window: ClaudeWindow) -> TrafficLightState {
+        // For minimized/hidden windows, we can't detect state via AX
+        // Return the last known state or green
+        if window.isMinimized {
+            let key = WindowKey(pid: window.processID, windowID: CGWindowID(window.claudePID))
+            let track = tracks[key] ?? WindowTrack()
+            return track.lastState
+        }
+
         let key = WindowKey(pid: window.processID, windowID: window.windowID)
         var track = tracks[key] ?? WindowTrack()
 
@@ -200,6 +208,13 @@ class ProcessMonitor {
 
     /// Get the full island state including session info
     func getIslandState(for window: ClaudeWindow) -> IslandState {
+        // For minimized/hidden windows, return basic state
+        if window.isMinimized {
+            let key = WindowKey(pid: window.processID, windowID: CGWindowID(window.claudePID))
+            let track = tracks[key] ?? WindowTrack()
+            return IslandState(from: track.lastState)
+        }
+
         let basicState = getState(for: window)
 
         // Try to get session info from terminal content
@@ -328,28 +343,67 @@ class ProcessMonitor {
             return .yellow
         }
 
-        // RED: the OUTPUT region's normalized hash actually changed, OR we are
-        // still inside the red-hold window after a recent change. Hold avoids
-        // the 1Hz green/red strobe caused by the spinner alternating frames.
+        // Check if Claude is actively working (has spinner or "esc to interrupt")
+        let isClaudeActive = looksLikeClaudeActive(outputRegion)
+
+        // RED: Only when Claude is actively outputting
+        // We check if the output changed AND Claude is showing active indicators
         let currentHash = normalizedOutput.hashValue
         let changed = (track.lastOutputHash != 0) && (currentHash != track.lastOutputHash)
         if track.lastOutputHash == 0 {
             // First sample: seed without flagging a change.
             track.lastOutputHash = currentHash
         }
-        if changed {
+
+        if changed && isClaudeActive {
             track.lastChangeAt = now
             track.lastOutputHash = currentHash
-            logToFile("[\(windowID)] RED (output changed)")
+            logToFile("[\(windowID)] RED (Claude active + output changed)")
             return .red
         }
-        if now.timeIntervalSince(track.lastChangeAt) < redHoldInterval {
-            logToFile("[\(windowID)] RED (hold, \(String(format: "%.2f", now.timeIntervalSince(track.lastChangeAt)))s since last change)")
+        if changed {
+            // Output changed but Claude not active - just update hash, don't go red
+            track.lastOutputHash = currentHash
+            logToFile("[\(windowID)] Output changed but Claude not active, staying green")
+        }
+        if now.timeIntervalSince(track.lastChangeAt) < redHoldInterval && isClaudeActive {
+            logToFile("[\(windowID)] RED (hold)")
             return .red
         }
 
-        // GREEN: nothing changed for a while.
+        // GREEN: nothing changed for a while or Claude not active.
         return .green
+    }
+
+    /// Check if Claude is actively working (showing spinner or "esc to interrupt")
+    private func looksLikeClaudeActive(_ text: String) -> Bool {
+        // Check for Claude's active indicators
+        let lowerText = text.lowercased()
+
+        // "esc to interrupt" is shown when Claude is processing
+        if lowerText.contains("esc to interrupt") {
+            return true
+        }
+
+        // Check for braille spinner patterns (used by Claude)
+        let braillePattern = #"[\u{2800}-\u{28FF}]"#
+        if text.range(of: braillePattern, options: .regularExpression) != nil {
+            return true
+        }
+
+        // Check for other spinner glyphs
+        let spinnerPattern = #"[◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷]"#
+        if text.range(of: spinnerPattern, options: .regularExpression) != nil {
+            return true
+        }
+
+        // Check for elapsed time indicator like "(12s ·" or "(1m 4s ·"
+        let elapsedPattern = #"\(\d+[ms](\s+\d+[ms])?\s*·"#
+        if text.range(of: elapsedPattern, options: .regularExpression) != nil {
+            return true
+        }
+
+        return false
     }
 
     private func looksLikeSelectionPrompt(_ text: String) -> Bool {
