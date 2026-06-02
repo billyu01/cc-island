@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 import os.log
 
-private let logger = Logger(subsystem: "com.trafficlight.app", category: "main")
+private let logger = Logger(subsystem: "com.dynamicisland.app", category: "main")
 
 // MARK: - App Delegate
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var windowDetector: WindowDetector!
-    private var trafficLightManager: TrafficLightManager!
+    private var islandManager: DynamicIslandManager!
     private var processMonitor: ProcessMonitor!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -28,13 +28,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Initialize components
         processMonitor = ProcessMonitor()
         windowDetector = WindowDetector()
-        trafficLightManager = TrafficLightManager(
+        islandManager = DynamicIslandManager(
             windowDetector: windowDetector,
             processMonitor: processMonitor
         )
 
         // Start monitoring
-        trafficLightManager.startMonitoring()
+        islandManager.startMonitoring()
 
         // Activate the app
         NSApp.activate(ignoringOtherApps: true)
@@ -44,7 +44,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Traffic Light")
+            button.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Dynamic Island")
             button.image?.isTemplate = true
         }
 
