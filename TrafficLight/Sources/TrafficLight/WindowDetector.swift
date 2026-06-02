@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 import os.log
 
-private let logger = Logger(subsystem: "com.trafficlight.app", category: "detector")
+private let logger = Logger(subsystem: "com.dynamicisland.app", category: "detector")
 
 /// Represents a terminal window running Claude Code
 struct ClaudeWindow: Hashable {
