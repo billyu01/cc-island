@@ -12,19 +12,25 @@ class DynamicIslandManager {
     private var timer: Timer?
 
     private let workQueue = DispatchQueue(label: "com.dynamicisland.work", qos: .utility)
-    private var tickInFlight = false
+    private var tickInFlight = false  // Only accessed on main thread
 
     init(windowDetector: WindowDetector, processMonitor: ProcessMonitor) {
         self.windowDetector = windowDetector
         self.processMonitor = processMonitor
     }
 
+    deinit {
+        stopMonitoring()
+    }
+
     func startMonitoring() {
         logger.info("startMonitoring called")
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        guard timer == nil else { return }  // Prevent double-start
+        let newTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.scheduleTick()
         }
-        RunLoop.current.add(timer!, forMode: .common)
+        timer = newTimer
+        RunLoop.current.add(newTimer, forMode: .common)
     }
 
     func stopMonitoring() {
@@ -33,11 +39,11 @@ class DynamicIslandManager {
     }
 
     private func scheduleTick() {
+        // All tickInFlight access is on main thread - no data race
         if tickInFlight { return }
         tickInFlight = true
         workQueue.async { [weak self] in
             self?.tick()
-            self?.tickInFlight = false
         }
     }
 
@@ -52,6 +58,8 @@ class DynamicIslandManager {
 
         DispatchQueue.main.async { [weak self] in
             self?.applyToUI(currentWindows: currentWindows, states: states)
+            // Reset flag on main thread after UI update completes
+            self?.tickInFlight = false
         }
     }
 
